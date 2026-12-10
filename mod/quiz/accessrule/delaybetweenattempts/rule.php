@@ -45,7 +45,50 @@ class quizaccess_delaybetweenattempts extends quiz_access_rule_base {
         return new self($quizobj, $timenow);
     }
 
+    // Check if the student's latest started attempt is cancelled 
+    protected function is_latest_attempt_cancelled($numprevattempts, $lastattempt) {
+        global $CFG, $USER, $SESSION, $mysqli;
+
+        if ($numprevattempts == 0 || empty($lastattempt)) {
+            return false;
+        }
+
+        if (!isset($mysqli) || !($mysqli instanceof mysqli)) {
+            include_once($CFG->dirroot . '/mod/quiz/spoken-config.php');
+        }
+
+        if (empty($mysqli) || !($mysqli instanceof mysqli)) {
+            return false;
+        }
+
+        $userid = (int)$USER->id;
+        $quizid = (int)$this->quiz->id;
+        $currenttestid = !empty($SESSION->test_id) ? (int)$SESSION->test_id : 0;
+
+        $sql = "SELECT id, test_id, mdlattempt_id, is_cancel
+                FROM events_testattendance
+                WHERE mdluser_id = ? AND mdlquiz_id = ? AND mdlattempt_id > 0
+                  AND (? = 0 OR test_id != ?)
+                ORDER BY id DESC
+                LIMIT 1";
+        $stmt = $mysqli->prepare($sql);
+        if (!$stmt) {
+            return false;
+        }
+
+        $stmt->bind_param("iiii", $userid, $quizid, $currenttestid, $currenttestid);
+        $stmt->execute();
+        $res = $stmt->get_result();
+        $row = $res ? $res->fetch_assoc() : null;
+        $stmt->close();
+
+        return $row && (int)$row['is_cancel'] === 1 && (int)$row['mdlattempt_id'] === (int)$lastattempt->id;
+    }
+
     public function prevent_new_attempt($numprevattempts, $lastattempt) {
+        if ($this->is_latest_attempt_cancelled($numprevattempts, $lastattempt)) {
+            return false;
+        }
         if ($this->quiz->attempts > 0 && $numprevattempts >= $this->quiz->attempts) {
             // No more attempts allowed anyway.
             return false;
@@ -93,6 +136,9 @@ class quizaccess_delaybetweenattempts extends quiz_access_rule_base {
     }
 
     public function is_finished($numprevattempts, $lastattempt) {
+        if ($this->is_latest_attempt_cancelled($numprevattempts, $lastattempt)) {
+            return false;
+        }
         $nextstarttime = $this->compute_next_start_time($numprevattempts, $lastattempt);
         return $this->timenow <= $nextstarttime &&
         $this->quiz->timeclose != 0 && $nextstarttime >= $this->quiz->timeclose;

@@ -50,14 +50,76 @@ class quizaccess_numattempts extends quiz_access_rule_base {
         return get_string('attemptsallowedn', 'quizaccess_numattempts', $this->quiz->attempts);
     }
 
+    // Exclude cancelled finished attempts from the attempt limit count
+    protected function get_effective_numprevattempts($numprevattempts) {
+        global $CFG, $DB, $USER, $SESSION, $mysqli;
+
+        if ($this->quiz->attempts <= 0 || $numprevattempts <= 0) {
+            return $numprevattempts;
+        }
+
+        if (!isset($mysqli) || !($mysqli instanceof mysqli)) {
+            include_once($CFG->dirroot . '/mod/quiz/spoken-config.php');
+        }
+
+        $cancelledids = array();
+        if (!empty($mysqli) && $mysqli instanceof mysqli) {
+            $userid = (int)$USER->id;
+            $quizid = (int)$this->quiz->id;
+            $currenttestid = !empty($SESSION->test_id) ? (int)$SESSION->test_id : 0;
+
+            $sql = "SELECT mdlattempt_id FROM events_testattendance
+                    WHERE mdluser_id = ? AND mdlquiz_id = ?
+                      AND is_cancel = 1 AND mdlattempt_id > 0
+                      AND (? = 0 OR test_id != ?)";
+            $stmt = $mysqli->prepare($sql);
+            if ($stmt) {
+                $stmt->bind_param("iiii", $userid, $quizid, $currenttestid, $currenttestid);
+                $stmt->execute();
+                $res = $stmt->get_result();
+                while ($res && ($row = $res->fetch_assoc())) {
+                    $cancelledids[(int)$row['mdlattempt_id']] = true;
+                }
+                $stmt->close();
+            }
+        }
+
+        if (empty($cancelledids)) {
+            return $numprevattempts;
+        }
+
+        $attempts = $DB->get_records(
+            'quiz_attempts',
+            array(
+                'quiz' => $this->quiz->id,
+                'userid' => $USER->id,
+                'state' => 'finished',
+                'preview' => 0,
+            ),
+            '',
+            'id'
+        );
+
+        $cancelledcount = 0;
+        foreach ($attempts as $attempt) {
+            if (isset($cancelledids[(int)$attempt->id])) {
+                $cancelledcount++;
+            }
+        }
+
+        return max(0, $numprevattempts - $cancelledcount);
+    }
+
     public function prevent_new_attempt($numprevattempts, $lastattempt) {
-        if ($numprevattempts >= $this->quiz->attempts) {
+        $effective_numprev = $this->get_effective_numprevattempts($numprevattempts);
+        if ($effective_numprev >= $this->quiz->attempts) {
             return get_string('nomoreattempts', 'quiz');
         }
         return false;
     }
 
     public function is_finished($numprevattempts, $lastattempt) {
-        return $numprevattempts >= $this->quiz->attempts;
+        $effective_numprev = $this->get_effective_numprevattempts($numprevattempts);
+        return $effective_numprev >= $this->quiz->attempts;
     }
 }
