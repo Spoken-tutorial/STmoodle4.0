@@ -219,7 +219,7 @@ $viewobj->quizhasquestions = $quizobj->has_questions();
 
 /* Custom code start */
 #spoken db connection
-global $USER;
+global $USER, $SESSION;
 include('spoken-config.php');
 
 /* Update status to 2 once user finish the test */
@@ -228,7 +228,8 @@ if(!empty($viewobj->attempts)) {
 
         if ('finished' === $a->state) {
 
-            $sql = "select mdlcourse_id, mdlquiz_id, mdlattempt_id from events_testattendance where mdluser_id = ".$USER->id." and mdlcourse_id = ".$quiz->course." and mdlquiz_id = ".$quiz->id." and mdlattempt_id=".$a->id." and status IN (1, 2)";
+            $testidclause = !empty($SESSION->test_id) ? " and test_id = ".(int)$SESSION->test_id : "";
+            $sql = "select mdlcourse_id, mdlquiz_id, mdlattempt_id from events_testattendance where mdluser_id = ".$USER->id." and mdlcourse_id = ".$quiz->course." and mdlquiz_id = ".$quiz->id." and mdlattempt_id=".$a->id." and status IN (1, 2)".$testidclause;
 
   
 
@@ -237,8 +238,14 @@ if(!empty($viewobj->attempts)) {
 
             if ($count) {
                 /* where you run the query */
-                $stmt = $mysqli->prepare($update_attendance_sql);
-                $stmt->bind_param("diiii", $viewobj->mygrade, $USER->id, $quiz->course, $quiz->id, $a->id);
+                if (!empty($SESSION->test_id)) {
+                    $stmt = $mysqli->prepare($update_attendance_sql . " and test_id = ?");
+                    $testid = (int)$SESSION->test_id;
+                    $stmt->bind_param("diiiii", $viewobj->mygrade, $USER->id, $quiz->course, $quiz->id, $a->id, $testid);
+                } else {
+                    $stmt = $mysqli->prepare($update_attendance_sql);
+                    $stmt->bind_param("diiii", $viewobj->mygrade, $USER->id, $quiz->course, $quiz->id, $a->id);
+                }
                 $result = $stmt->execute();
             }
         }
